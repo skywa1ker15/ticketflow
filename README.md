@@ -133,14 +133,6 @@ The ticket form asks for a reproducible description and the expected impact inst
 - Add Docker support and a production deployment guide.
 - Add a small reporting page for category and resolution-time trends.
 
-## Portfolio notes
-
-Before publishing, replace the placeholder repository URL, add your screenshots, and write a short note about one design decision you changed while building the project. That makes the repository feel like a project you actively worked through rather than a code dump.
-
-Example LinkedIn post:
-
-> I built TicketFlow, a small IT service desk dashboard using Python, Flask, SQLite, and vanilla JavaScript. I wanted to practise the workflow behind support tickets: collecting useful context, prioritising incidents, tracking status, and keeping a notes trail. The project includes automated tests and a JSON endpoint for reporting or integrations. I’m planning to add SLA timers and role-based access next.
-
 ## License
 
 This project is available under the MIT License. See [LICENSE](LICENSE).
