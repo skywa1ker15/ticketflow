@@ -10,18 +10,27 @@ I built it as a small end-to-end project to practise the parts of an IT support 
 - Track tickets through `Open`, `In Progress`, `Waiting`, and `Resolved` states.
 - Add timestamped internal notes to a ticket.
 - Search by subject, requester, ticket number, or description.
-- Filter the queue by status and priority.
+- Filter the queue by status, priority and overdue tickets.
+- Track an SLA for every ticket.
 - Show a small dashboard with queue totals and an average time-to-resolution metric.
 - Expose a read-only JSON endpoint for integrations or reporting.
 - Store data locally in SQLite, so the project is easy to run and demo.
 
 ## Screenshots
 
-Add screenshots here after running the project locally. Suggested screenshots:
+![Ticket queue with an overdue critical ticket](docs/queue.png)
 
-1. Dashboard with the queue filters visible.
-2. New ticket form.
-3. Ticket detail page showing the notes timeline.
+![Ticket page with SLA and notes](docs/ticket.png)
+
+## SLA timers
+
+Each ticket has a time limit set by its priority, counted from when it was logged:
+
+| Critical | High | Medium | Low |
+|---|---|---|---|
+| 4 hours | 8 hours | 24 hours | 72 hours |
+
+The queue shows the time left, warns in the last quarter, and can be filtered to overdue tickets only. Limits run around the clock and do not pause while a ticket is waiting. Change them in `SLA_HOURS` in `app.py`.
 
 ## Tech stack
 
@@ -37,7 +46,7 @@ The frontend deliberately uses plain HTML, CSS, and JavaScript. For a project th
 ## Run it locally
 
 ```powershell
-git clone https://github.com/YOUR-USERNAME/ticketflow.git
+git clone https://github.com/skywa1ker15/ticketflow.git
 cd ticketflow
 
 python -m venv .venv
@@ -75,6 +84,7 @@ ticketflow/
 ├── seed.py                # Optional demo data loader
 ├── requirements.txt
 ├── .github/workflows/tests.yml
+├── docs/                  # Screenshots
 ├── static/
 │   ├── app.js
 │   └── style.css
@@ -97,6 +107,7 @@ Optional query parameters:
 - `q` — search text
 - `status` — `Open`, `In Progress`, `Waiting`, or `Resolved`
 - `priority` — `Low`, `Medium`, `High`, or `Critical`
+- `sla` — `overdue`
 
 Example:
 
@@ -127,7 +138,7 @@ The ticket form asks for a reproducible description and the expected impact inst
 ## Roadmap
 
 - Add user accounts and role-based access for agents and requesters.
-- Add due dates, SLA timers, and an overdue queue.
+- Count SLA time in business hours, and pause it while a ticket is waiting.
 - Add file attachments for screenshots and log files.
 - Add email notifications when a ticket changes state.
 - Add Docker support and a production deployment guide.

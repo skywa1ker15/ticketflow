@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import os
+import secrets
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from flask import Flask, abort, current_app, flash, g, jsonify, redirect, render_template, request, url_for
+from flask import Flask, abort, current_app, flash, g, jsonify, redirect, render_template, request, session, url_for
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -15,6 +16,11 @@ STATUSES = ("Open", "In Progress", "Waiting", "Resolved")
 PRIORITIES = ("Low", "Medium", "High", "Critical")
 CATEGORIES = ("Hardware", "Software", "Access", "Network", "Other")
 
+# Hours allowed to resolve a ticket, counted from when it was logged.
+SLA_HOURS = {"Critical": 4, "High": 8, "Medium": 24, "Low": 72}
+# A ticket is "due soon" once less than this share of its time is left.
+DUE_SOON_SHARE = 0.25
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -23,8 +29,8 @@ def utc_now() -> str:
 def create_app(test_config: dict | None = None) -> Flask:
     app = Flask(__name__)
     app.config.from_mapping(
-        SECRET_KEY=os.environ.get("TICKETFLOW_SECRET", "local-development-key"),
-        DATABASE=str(DEFAULT_DATABASE),
+        SECRET_KEY=os.environ.get("TICKETFLOW_SECRET") or secrets.token_hex(32),
+        DATABASE=os.environ.get("TICKETFLOW_DB", str(DEFAULT_DATABASE)),
     )
     if test_config:
         app.config.update(test_config)
@@ -40,9 +46,21 @@ def create_app(test_config: dict | None = None) -> Flask:
     with app.app_context():
         init_db()
 
+    @app.before_request
+    def check_csrf_token():
+        if request.method != "POST" or app.config.get("SKIP_CSRF"):
+            return
+        expected = session.get("csrf_token", "")
+        if not expected or not secrets.compare_digest(expected, request.form.get("csrf_token", "")):
+            abort(400, "This form has expired. Go back, reload the page and try again.")
+
+    def csrf_token() -> str:
+        return session.setdefault("csrf_token", secrets.token_hex(16))
+
     @app.context_processor
     def inject_form_options():
-        return {"statuses": STATUSES, "priorities": PRIORITIES, "categories": CATEGORIES}
+        return {"statuses": STATUSES, "priorities": PRIORITIES, "categories": CATEGORIES,
+                "sla_hours": SLA_HOURS, "csrf_token": csrf_token}
 
     @app.template_filter("pretty_date")
     def pretty_date(value: str) -> str:
@@ -58,6 +76,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "q": request.args.get("q", "").strip(),
             "status": request.args.get("status", "").strip(),
             "priority": request.args.get("priority", "").strip(),
+            "sla": request.args.get("sla", "").strip(),
         }
         tickets = find_tickets(filters)
         stats = get_dashboard_stats()
@@ -149,9 +168,10 @@ def create_app(test_config: dict | None = None) -> Flask:
             "q": request.args.get("q", "").strip(),
             "status": request.args.get("status", "").strip(),
             "priority": request.args.get("priority", "").strip(),
+            "sla": request.args.get("sla", "").strip(),
         }
         tickets = find_tickets(filters)
-        return jsonify({"count": len(tickets), "tickets": [dict(ticket) for ticket in tickets]})
+        return jsonify({"count": len(tickets), "tickets": tickets})
 
     @app.get("/health")
     def health():
@@ -206,7 +226,34 @@ def validate_ticket_form(form: dict[str, str]) -> list[str]:
     return errors
 
 
-def find_tickets(filters: dict[str, str]) -> list[sqlite3.Row]:
+def format_duration(delta: timedelta) -> str:
+    minutes = int(abs(delta).total_seconds() // 60)
+    days, hours, minutes = minutes // 1440, minutes % 1440 // 60, minutes % 60
+    if days:
+        return f"{days}d {hours}h"
+    return f"{hours}h {minutes}m" if hours else f"{minutes}m"
+
+
+def with_sla(ticket: sqlite3.Row, now: datetime | None = None) -> dict:
+    """Add the due time and SLA state, worked out from the priority and logged time."""
+    result = dict(ticket)
+    allowed = timedelta(hours=SLA_HOURS[ticket["priority"]])
+    due = datetime.fromisoformat(ticket["created_at"]) + allowed
+    result["due_at"] = due.isoformat()
+    if ticket["resolved_at"]:
+        met = datetime.fromisoformat(ticket["resolved_at"]) <= due
+        result["sla_state"], result["sla_label"] = ("met", "Met") if met else ("missed", "Missed")
+        return result
+    left = due - (now or datetime.now(timezone.utc))
+    if left < timedelta(0):
+        result["sla_state"], result["sla_label"] = "overdue", f"{format_duration(left)} overdue"
+    else:
+        result["sla_state"] = "due-soon" if left < allowed * DUE_SOON_SHARE else "on-track"
+        result["sla_label"] = f"{format_duration(left)} left"
+    return result
+
+
+def find_tickets(filters: dict[str, str]) -> list[dict]:
     query = "SELECT * FROM tickets WHERE 1 = 1"
     params: list[str] = []
     if filters.get("q"):
@@ -220,17 +267,21 @@ def find_tickets(filters: dict[str, str]) -> list[sqlite3.Row]:
         query += " AND priority = ?"
         params.append(filters["priority"])
     query += " ORDER BY CASE priority WHEN 'Critical' THEN 1 WHEN 'High' THEN 2 WHEN 'Medium' THEN 3 ELSE 4 END, updated_at DESC"
-    return get_db().execute(query, params).fetchall()
+    tickets = [with_sla(row) for row in get_db().execute(query, params)]
+    if filters.get("sla") == "overdue":
+        tickets = [ticket for ticket in tickets if ticket["sla_state"] == "overdue"]
+    return tickets
 
 
-def get_ticket(ticket_id: int) -> sqlite3.Row | None:
-    return get_db().execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+def get_ticket(ticket_id: int) -> dict | None:
+    row = get_db().execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+    return with_sla(row) if row else None
 
 
-def get_dashboard_stats() -> dict[str, int | float]:
+def get_dashboard_stats() -> dict[str, int | float | None]:
     db = get_db()
     totals = db.execute(
-        "SELECT COUNT(*) AS total, SUM(status != 'Resolved') AS active, SUM(status = 'Critical') AS critical FROM tickets"
+        "SELECT COUNT(*) AS total, SUM(status != 'Resolved') AS active, SUM(priority = 'Critical' AND status != 'Resolved') AS critical FROM tickets"
     ).fetchone()
     resolved = db.execute(
         "SELECT AVG((julianday(resolved_at) - julianday(created_at)) * 24) FROM tickets WHERE resolved_at IS NOT NULL"
@@ -239,6 +290,7 @@ def get_dashboard_stats() -> dict[str, int | float]:
         "total": totals["total"] or 0,
         "active": totals["active"] or 0,
         "critical": totals["critical"] or 0,
+        "overdue": len(find_tickets({"sla": "overdue"})),
         "average_resolution_hours": round(resolved, 1) if resolved is not None else None,
     }
 
@@ -247,4 +299,4 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run()

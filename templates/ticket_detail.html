@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ ticket.ticket_number }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('index') }}">Back to the queue</a></p>
+<h1>{{ ticket.subject }}</h1>
+<p class="meta">{{ ticket.ticket_number }} <span class="tag {{ ticket.priority | lower }}">{{ ticket.priority }}</span> {{ ticket.status }}
+  <span class="sla {{ ticket.sla_state }}">SLA: {{ ticket.sla_label }}</span></p>
+<div class="columns">
+  <section>
+    <h2>Problem</h2><p class="pre">{{ ticket.description }}</p>
+    <h2>Impact</h2><p class="pre">{{ ticket.impact }}</p>
+    <h2>Notes</h2>
+    {% for n in notes %}
+      <article class="note"><p class="pre">{{ n.body }}</p><small>{{ n.author }}, {{ n.created_at | pretty_date }}</small></article>
+    {% else %}<p class="empty">No notes yet.</p>{% endfor %}
+    <form method="post" action="{{ url_for('add_note', ticket_id=ticket.id) }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Your name <input name="author" autocomplete="name" placeholder="Support team"></label>
+      <label>Note <textarea name="body" rows="3" required></textarea></label>
+      <button>Add note</button>
+    </form>
+  </section>
+  <aside>
+    <dl>
+      <dt>Requester</dt><dd>{{ ticket.requester }}</dd>
+      <dt>Category</dt><dd>{{ ticket.category }}</dd>
+      <dt>Logged</dt><dd>{{ ticket.created_at | pretty_date }} UTC</dd>
+      <dt>Due</dt><dd>{{ ticket.due_at | pretty_date }} UTC</dd>
+      {% if ticket.resolved_at %}<dt>Resolved</dt><dd>{{ ticket.resolved_at | pretty_date }} UTC</dd>{% endif %}
+    </dl>
+    <form method="post" action="{{ url_for('update_status', ticket_id=ticket.id) }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Status <select name="status">{% for s in statuses %}<option {{ 'selected' if s == ticket.status }}>{{ s }}</option>{% endfor %}</select></label>
+      <button>Update status</button>
+    </form>
+  </aside>
+</div>
+{% endblock %}
