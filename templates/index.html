@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Ticket queue</h1>
+<dl class="stats">
+  <div><dt>Active</dt><dd>{{ stats.active }}</dd></div>
+  <div class="{{ 'alert' if stats.overdue }}"><dt>Overdue</dt><dd>{{ stats.overdue }}</dd></div>
+  <div><dt>Critical</dt><dd>{{ stats.critical }}</dd></div>
+  <div><dt>Average time to resolve</dt><dd>{% if stats.average_resolution_hours is none %}None yet{% else %}{{ stats.average_resolution_hours }}h{% endif %}</dd></div>
+</dl>
+
+<form class="filters" id="filters">
+  <label>Search <input type="search" name="q" value="{{ filters.q }}"></label>
+  <label>Status
+    <select name="status"><option value="">All</option>
+      {% for s in statuses %}<option {{ 'selected' if s == filters.status }}>{{ s }}</option>{% endfor %}</select></label>
+  <label>Priority
+    <select name="priority"><option value="">All</option>
+      {% for p in priorities %}<option {{ 'selected' if p == filters.priority }}>{{ p }}</option>{% endfor %}</select></label>
+  <label>SLA
+    <select name="sla"><option value="">All</option>
+      <option value="overdue" {{ 'selected' if filters.sla == 'overdue' }}>Overdue</option></select></label>
+  <button>Filter</button>
+  {% if filters.values() | select | list %}<a href="{{ url_for('index') }}">Clear</a>{% endif %}
+</form>
+
+{% if tickets %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Ticket</th><th>Requester</th><th>Priority</th><th>Status</th><th>SLA</th></tr></thead>
+  <tbody>
+  {% for t in tickets %}
+    <tr>
+      <td><a href="{{ url_for('ticket_detail', ticket_id=t.id) }}">{{ t.subject }}</a><small>{{ t.ticket_number }}, {{ t.category }}</small></td>
+      <td>{{ t.requester }}</td>
+      <td><span class="tag {{ t.priority | lower }}">{{ t.priority }}</span></td>
+      <td>{{ t.status }}</td>
+      <td class="sla {{ t.sla_state }}">{{ t.sla_label }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% elif stats.total %}
+<p class="empty">No tickets match these filters.</p>
+{% else %}
+<p class="empty">The queue is empty. <a href="{{ url_for('new_ticket') }}">Log the first ticket</a>.</p>
+{% endif %}
+{% endblock %}

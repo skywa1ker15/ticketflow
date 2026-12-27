@@ -1,9 +1,12 @@
-from app import create_app, get_db, utc_now
+from datetime import datetime, timedelta, timezone
+
+from app import create_app, get_db
 
 
 DEMO_TICKETS = [
     {
         "ticket_number": "TKT-DEMO-0001",
+        "logged_hours_ago": 7,
         "requester": "Maya Patel",
         "category": "Access",
         "priority": "High",
@@ -14,6 +17,7 @@ DEMO_TICKETS = [
     },
     {
         "ticket_number": "TKT-DEMO-0002",
+        "logged_hours_ago": 6,
         "requester": "Daniel Smith",
         "category": "Hardware",
         "priority": "Critical",
@@ -24,6 +28,8 @@ DEMO_TICKETS = [
     },
     {
         "ticket_number": "TKT-DEMO-0003",
+        "logged_hours_ago": 30,
+        "resolved_hours_ago": 26,
         "requester": "Aisha Khan",
         "category": "Software",
         "priority": "Medium",
@@ -41,9 +47,12 @@ def main() -> None:
         db = get_db()
         db.execute("DELETE FROM notes")
         db.execute("DELETE FROM tickets")
-        now = utc_now()
+        now = datetime.now(timezone.utc).replace(microsecond=0)
         for ticket in DEMO_TICKETS:
-            resolved_at = now if ticket["status"] == "Resolved" else None
+            created_at = (now - timedelta(hours=ticket["logged_hours_ago"])).isoformat()
+            resolved_at = None
+            if "resolved_hours_ago" in ticket:
+                resolved_at = (now - timedelta(hours=ticket["resolved_hours_ago"])).isoformat()
             db.execute(
                 """
                 INSERT INTO tickets
@@ -51,7 +60,8 @@ def main() -> None:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (ticket["ticket_number"], ticket["requester"], ticket["category"], ticket["priority"],
-                 ticket["status"], ticket["subject"], ticket["description"], ticket["impact"], now, now, resolved_at),
+                 ticket["status"], ticket["subject"], ticket["description"], ticket["impact"],
+                 created_at, resolved_at or created_at, resolved_at),
             )
         db.commit()
     print("Loaded 3 demo tickets into data/ticketflow.db")
